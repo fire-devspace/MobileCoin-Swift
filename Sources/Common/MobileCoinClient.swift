@@ -750,6 +750,13 @@ extension AccountKey {
                    fogInfo: fogInfo, subaddressIndex: subaddressIndex)
     }
 
+    /// The spend private key of the default subaddress (index 0), 32 bytes,
+    /// exactly as the SDK derives it. Always index 0, whatever receiving
+    /// index this account key was made with.
+    public var fireDefaultSubaddressSpendPrivateKey: Data? {
+        subaddressSpendPrivateKey(index: McConstants.DEFAULT_SUBADDRESS_INDEX)?.data
+    }
+
     // Kept internal so offline fixtures exercise exactly the ownership check
     // used for attested outputs without making arbitrary ledger imports public.
     func fireVerifyAccountOutput(_ output: TxOut, pointer: FireAccountOutputPointer,
