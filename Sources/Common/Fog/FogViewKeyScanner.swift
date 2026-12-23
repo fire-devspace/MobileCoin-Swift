@@ -27,7 +27,13 @@ final class FogViewKeyScanner {
             "Fetching block ranges: \(blockRanges.map { "[\($0.lowerBound), \($0.upperBound))" })",
             logFunction: false)
 
-        fetchBlocksTxOuts(ranges: blockRanges) {
+        // Each block is fetched with the one before it, so that the number of outputs it should
+        // carry can be read from the two cumulative counts, and a response that does not cover
+        // every requested block and every output of each is refused.
+        fetchBlocksTxOuts(
+            ranges: Self.rangesWithPredecessors(blockRanges),
+            completeFor: blockRanges
+        ) {
             completion($0.map { blocksTxOuts in
                 logger.info(
                     "View key scanning blocks: " +
@@ -46,15 +52,89 @@ final class FogViewKeyScanner {
         }
     }
 
+    /// What a block response says of one block: its index, the ledger's cumulative output count
+    /// through that block, and how many outputs the response carries for it.
+    struct BlockSummary: Equatable {
+        let index: UInt64
+        let globalTxoCount: UInt64
+        let outputCount: UInt64
+    }
+
+    /// `ranges`, each widened to include the block before it (where there is one).
+    static func rangesWithPredecessors(_ ranges: [Range<UInt64>]) -> [Range<UInt64>] {
+        ranges.map { ($0.lowerBound > 0 ? $0.lowerBound - 1 : 0)..<$0.upperBound }
+    }
+
+    /// Checks that `blocks` covers every block of `ranges` and every output of each.
+    ///
+    /// A block is covered when the response has it, has the block before it (block 0 has none),
+    /// and carries exactly as many outputs as the two cumulative counts differ by. Returns a
+    /// description of the first shortfall, or `nil` when there is none.
+    ///
+    /// The counts are the ones the response itself carries. This detects a response that is
+    /// short or inconsistent; it does not authenticate the response.
+    static func incompleteness(of blocks: [BlockSummary], for ranges: [Range<UInt64>]) -> String? {
+        var byIndex: [UInt64: BlockSummary] = [:]
+        for block in blocks {
+            if let seen = byIndex[block.index], seen != block {
+                return "block \(block.index) appears twice with different contents"
+            }
+            byIndex[block.index] = block
+        }
+        for range in ranges {
+            for index in range {
+                guard let block = byIndex[index] else {
+                    return "block \(index) is missing"
+                }
+                var precedingCount: UInt64 = 0
+                if index > 0 {
+                    guard let preceding = byIndex[index - 1] else {
+                        return "block \(index - 1) is missing"
+                    }
+                    precedingCount = preceding.globalTxoCount
+                }
+                guard block.globalTxoCount >= precedingCount,
+                      block.globalTxoCount - precedingCount == block.outputCount
+                else {
+                    return "block \(index) carries \(block.outputCount) outputs, and the " +
+                        "cumulative counts say otherwise"
+                }
+            }
+        }
+        return nil
+    }
+
+    /// Fetches the outputs of the blocks in `ranges`.
+    ///
+    /// With `completeFor`, the response must cover every block of those ranges and every output
+    /// of each (`incompleteness(of:for:)`), and only their outputs are returned.
     func fetchBlocksTxOuts(
         ranges: [Range<UInt64>],
+        completeFor required: [Range<UInt64>]? = nil,
         completion: @escaping (Result<[LedgerTxOut], ConnectionError>) -> Void
     ) {
         var request = FogLedger_BlockRequest()
         request.rangeValues = ranges
         fogBlockService.getBlocks(request: request) {
             completion($0.flatMap { response in
-                response.blocks.flatMap { responseBlock -> [Result<LedgerTxOut, ConnectionError>] in
+                var blocks = response.blocks
+                if let required = required {
+                    let summaries = blocks.map {
+                        BlockSummary(
+                            index: $0.index,
+                            globalTxoCount: $0.globalTxoCount,
+                            outputCount: UInt64($0.outputs.count))
+                    }
+                    if let shortfall = Self.incompleteness(of: summaries, for: required) {
+                        let errorMessage = "Fog Block service response is incomplete: \(shortfall)"
+                        logger.error(errorMessage, logFunction: false)
+                        return .failure(.invalidServerResponse(errorMessage))
+                    }
+                    blocks = blocks.filter { block in
+                        required.contains { $0.contains(block.index) }
+                    }
+                }
+                return blocks.flatMap { responseBlock -> [Result<LedgerTxOut, ConnectionError>] in
                     let globalIndexStart =
                         responseBlock.globalTxoCount - UInt64(responseBlock.outputs.count)
                     return responseBlock.outputs.enumerated().map { outputIndex, output in

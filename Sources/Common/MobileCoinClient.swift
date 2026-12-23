@@ -930,6 +930,12 @@ public struct FireAccountOutputBlockReading: Sendable {
 }
 
 extension MobileCoinClient {
+    /// Every block range Fog View has reported as missed for this account since this client was
+    /// created, whether or not the range has since been scanned. Read-only.
+    public var fireMissedBlockRanges: [Range<UInt64>] {
+        accountLock.readSync { $0.missedBlocksRanges }
+    }
+
     /// Resolve pointers by reading their blocks whole through Fog's block
     /// service, a request that names only heights, and finding each output on
     /// the device.

@@ -25,6 +25,8 @@ final class Account {
 
     var unscannedMissedBlocksRanges: [Range<UInt64>] { fogView.unscannedMissedBlocksRanges }
 
+    var missedBlocksRanges: [Range<UInt64>] { fogView.missedBlocksRanges }
+
     private var allTxOutsFoundBlockCount: UInt64 {
         var allTxOutsFoundBlockCount = fogView.allRngTxOutsFoundBlockCount
         for unscannedMissedBlocksRange in unscannedMissedBlocksRanges
