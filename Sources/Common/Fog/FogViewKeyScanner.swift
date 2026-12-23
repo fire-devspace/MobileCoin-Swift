@@ -60,9 +60,12 @@ final class FogViewKeyScanner {
         let outputCount: UInt64
     }
 
-    /// `ranges`, each widened to include the block before it (where there is one).
+    /// `ranges`, each widened to include the block before it (where there is one). A range that
+    /// names no block is left out.
     static func rangesWithPredecessors(_ ranges: [Range<UInt64>]) -> [Range<UInt64>] {
-        ranges.map { ($0.lowerBound > 0 ? $0.lowerBound - 1 : 0)..<$0.upperBound }
+        ranges.filter { !$0.isEmpty }.map {
+            ($0.lowerBound > 0 ? $0.lowerBound - 1 : 0)..<$0.upperBound
+        }
     }
 
     /// Checks that `blocks` covers every block of `ranges` and every output of each.
@@ -104,6 +107,32 @@ final class FogViewKeyScanner {
         return nil
     }
 
+    /// `blocks` as received when `required` is `nil`. Otherwise the blocks of `required`, once
+    /// each, or a failure when `blocks` does not cover them (`incompleteness(of:for:)`).
+    private static func blocks(
+        _ blocks: [FogLedger_BlockData],
+        completeFor required: [Range<UInt64>]?
+    ) -> Result<[FogLedger_BlockData], ConnectionError> {
+        guard let required = required else {
+            return .success(blocks)
+        }
+        let summaries = blocks.map {
+            BlockSummary(
+                index: $0.index,
+                globalTxoCount: $0.globalTxoCount,
+                outputCount: UInt64($0.outputs.count))
+        }
+        if let shortfall = incompleteness(of: summaries, for: required) {
+            let errorMessage = "Fog Block service response is incomplete: \(shortfall)"
+            logger.error(errorMessage, logFunction: false)
+            return .failure(.invalidServerResponse(errorMessage))
+        }
+        var seen = Set<UInt64>()
+        return .success(blocks.filter { block in
+            required.contains { $0.contains(block.index) } && seen.insert(block.index).inserted
+        })
+    }
+
     /// Fetches the outputs of the blocks in `ranges`.
     ///
     /// With `completeFor`, the response must cover every block of those ranges and every output
@@ -116,25 +145,10 @@ final class FogViewKeyScanner {
         var request = FogLedger_BlockRequest()
         request.rangeValues = ranges
         fogBlockService.getBlocks(request: request) {
-            completion($0.flatMap { response in
-                var blocks = response.blocks
-                if let required = required {
-                    let summaries = blocks.map {
-                        BlockSummary(
-                            index: $0.index,
-                            globalTxoCount: $0.globalTxoCount,
-                            outputCount: UInt64($0.outputs.count))
-                    }
-                    if let shortfall = Self.incompleteness(of: summaries, for: required) {
-                        let errorMessage = "Fog Block service response is incomplete: \(shortfall)"
-                        logger.error(errorMessage, logFunction: false)
-                        return .failure(.invalidServerResponse(errorMessage))
-                    }
-                    blocks = blocks.filter { block in
-                        required.contains { $0.contains(block.index) }
-                    }
-                }
-                return blocks.flatMap { responseBlock -> [Result<LedgerTxOut, ConnectionError>] in
+            completion($0.flatMap {
+                Self.blocks($0.blocks, completeFor: required)
+            }.flatMap { blocks in
+                blocks.flatMap { responseBlock -> [Result<LedgerTxOut, ConnectionError>] in
                     let globalIndexStart =
                         responseBlock.globalTxoCount - UInt64(responseBlock.outputs.count)
                     return responseBlock.outputs.enumerated().map { outputIndex, output in

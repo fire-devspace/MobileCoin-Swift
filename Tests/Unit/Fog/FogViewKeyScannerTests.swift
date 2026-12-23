@@ -27,6 +27,11 @@ class FogViewKeyScannerTests: XCTestCase {
             [9..<12, 0..<2, 0..<2])
     }
 
+    func testARangeThatNamesNoBlockIsNotRequested() {
+        XCTAssertEqual(FogViewKeyScanner.rangesWithPredecessors([10..<10, 0..<0, 5..<6]), [4..<6])
+        XCTAssertEqual(FogViewKeyScanner.rangesWithPredecessors([]), [])
+    }
+
     func testACompleteResponseIsAccepted() {
         XCTAssertNil(FogViewKeyScanner.incompleteness(of: blocks(9...11), for: [10..<12]))
         XCTAssertNil(FogViewKeyScanner.incompleteness(of: [], for: []))

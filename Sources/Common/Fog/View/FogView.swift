@@ -16,8 +16,8 @@ final class FogView {
     private let rngSet = FogRngSet()
     private(set) var unscannedMissedBlocksRanges: [Range<UInt64>] = []
 
-    /// Every block range Fog View has reported as missed, whether or not it has since been
-    /// scanned.
+    /// Every block range Fog View has reported as missed, as reported, whether or not it has
+    /// since been scanned.
     private(set) var missedBlocksRanges: [Range<UInt64>] = []
 
     /// See `FogUserEvent` in the Fog repo for a list of user events.
@@ -113,6 +113,9 @@ final class FogView {
 
     private func processMissedBlockRanges(_ missedBlockRanges: [FogCommon_BlockRange]) {
         var missedBlocks = missedBlockRanges.map { $0.range }
+        for range in missedBlocks where !missedBlocksRanges.contains(range) {
+            missedBlocksRanges.append(range)
+        }
         if let earliestRngStartBlockIndex = rngSet.earliestRngRecordStartBlockIndex {
             missedBlocks = missedBlocks.compactMap { range in
                 // Check that we don't view key scan missed blocks that occur before the first
@@ -136,9 +139,6 @@ final class FogView {
         }
 
         unscannedMissedBlocksRanges.append(contentsOf: missedBlocks)
-        for range in missedBlocks where !missedBlocksRanges.contains(range) {
-            missedBlocksRanges.append(range)
-        }
     }
 
     func markBlocksAsScanned(blockRanges: [Range<UInt64>]) {
